@@ -1,6 +1,8 @@
 import type { StoredCase, CaseRepository } from '../sessions/case-repository.js';
 import type { ReviewPresentationResult, RuntimeTurnResponse } from './contracts.js';
 import type { CaseRuntimeEventRecorder } from './event-recorder.js';
+import { createConversationRedactor, redactConversationPayload } from '../conversation-privacy.js';
+import { turnUserMessages } from '../sessions/turn-context-snapshot.js';
 
 export function completePresentedTurn(input: {
   store: CaseRepository;
@@ -10,18 +12,21 @@ export function completePresentedTurn(input: {
   replyToMessageId?: string;
 }): RuntimeTurnResponse {
   const { store, events, caseSession, review, replyToMessageId } = input;
+  const redact = createConversationRedactor(turnUserMessages(caseSession).map((message) => message.body));
+  const body = redact(review.reply);
   events.presentationPrepared(caseSession, review.decision);
   store.addMessage(caseSession, {
     role: 'helper',
-    body: review.reply,
+    body,
     replyToMessageId,
+    ...(review.operationsAnswer ? { operationsAnswer: redactConversationPayload(review.operationsAnswer, redact) } : {}),
   });
-  events.finalReplyCreated(caseSession, review.reply, review.decision);
+  events.finalReplyCreated(caseSession, body, review.decision);
   caseSession.status = review.caseStatus;
   store.saveCase(caseSession);
   return {
     caseSession,
-    assistantMessage: review.reply,
+    assistantMessage: body,
     decision: review.decision,
     hasReviewedAnswer: review.hasReviewedAnswer,
   };

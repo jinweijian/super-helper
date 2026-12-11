@@ -23,6 +23,7 @@
 - `case-curator.md`: Case 沉淀 Agent，负责生成待复核 solved case 草稿。
 - `output-review.md`: 证据与输出审核 Agent。
 - `presentation.md`: 美化输出 / persona-aware presentation Agent。
+- `operations-reply.md` 与 `operations-reply-review.md`: 运营视角客户文案起草与独立审核。
 - `registry.json`: runtime stage 到 Agent 配置的配对表。
 
 `registry.json` 的可选 `executionMode` 用于说明阶段权威边界：`deterministic`、`model_assisted` 或 `presentation_only`。该字段会通过 `/api/agents` 只读暴露；既有字段保持兼容。

@@ -4,6 +4,7 @@ import { buildLogBlocks, formatLogSection } from '../../observability/log-blocks
 import { sanitizeWorkerTrace } from '../../observability/worker-trace.js';
 import { sendJson } from '../http-utils.js';
 import { requireCaseId } from '../request-contracts.js';
+import { createConversationRedactor, redactConversationPayload } from '../../conversation-privacy.js';
 
 export async function handleLogRoutes(
   req: IncomingMessage,
@@ -38,6 +39,7 @@ export async function handleLogRoutes(
       )
       .join('\n\n')}`,
   ].filter(Boolean);
-  sendJson(res, 200, { blocks, logs });
+  const redact = createConversationRedactor(caseSession.messages.filter(({ role }) => role === 'user').map(({ body }) => body));
+  sendJson(res, 200, redactConversationPayload({ blocks, logs }, redact));
   return true;
 }

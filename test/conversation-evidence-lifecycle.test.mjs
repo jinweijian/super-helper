@@ -727,7 +727,7 @@ test('model presentation reply is used and preserves multiple reviewed claims', 
       },
     };
     const agent = new DiagnosticRuntime(modelConfig(root), new FileMemoryStore(root), worker);
-    const response = await agent.handleUserMessage({ persona: 'operations', message: '班课在哪配置的' });
+    const response = await agent.handleUserMessage({ persona: 'support', message: '班课在哪配置的' });
 
     assert.match(response.assistantMessage, /后台管理 → 教务 → 参数设置/);
     assert.match(response.assistantMessage, /\/multi_class\/setting/);

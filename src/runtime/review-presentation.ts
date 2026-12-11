@@ -34,6 +34,9 @@ import { formatSafeWorkerFailure } from './safe-failure-presentation.js';
 import { workerFailedBeforeUsableResult, workerFailureCategory } from './review-worker-failure.js';
 import { throwIfInvestigationCancelled } from './investigation-cancellation.js';
 import { reviewedBindingClaimIds } from './reviewed-binding-claims.js';
+import { createConversationRedactor } from '../conversation-privacy.js';
+import { turnUserMessages } from '../sessions/turn-context-snapshot.js';
+import { operationsAnswerBody, operationsFallback, type OperationsReplyService } from './operations-reply.js';
 
 export class ReviewPresentationService {
   constructor(
@@ -45,6 +48,7 @@ export class ReviewPresentationService {
     private readonly presentationAgentSpec: string,
     private readonly answerCoverageAgentSpec?: string,
     private readonly visiblePromptSafetyAgentSpec?: string,
+    private readonly operationsReply?: OperationsReplyService,
   ) {}
 
   async reviewAndFormat(
@@ -81,29 +85,24 @@ export class ReviewPresentationService {
         ? []
         : [...upstreamGlobalBlockers(run), ...(context.upstreamBlockers ?? [])],
     });
-    let validated = validation.result;
+    const goal = answerGoal ?? fallbackAnswerGoal(validation.result);
+    const reviewedIds = reviewedBindingClaimIds(coverageReview, validation.result.claims, validation.acceptedClaimIds);
+    const redact = createConversationRedactor(turnUserMessages(caseSession).map((message) => message.body));
     const promptCandidates = collectVisiblePromptCandidates({
-      result: validated,
+      result: validation.result,
       acceptedClaimIds: validation.acceptedClaimIds,
-    });
+    }).map((prompt) => ({ ...prompt, text: redact(prompt.text) }));
     const visiblePromptReview = await this.reviewVisiblePrompts(promptCandidates, signal);
-    let projection = buildSafeFrozenAnswerProjection({
-      result: validated,
-      answerGoal: answerGoal ?? fallbackAnswerGoal(validated),
+    const projectionInput = {
+      answerGoal: goal,
       frozenPrimaryClaimIds: validation.acceptedPrimaryAnswerClaimIds,
       acceptedClaimIds: validation.acceptedClaimIds,
-      reviewedBindingClaimIds: reviewedBindingClaimIds(coverageReview, validation.result.claims, validation.acceptedClaimIds),
+      reviewedBindingClaimIds: reviewedIds,
       visiblePromptReview,
-    });
-    validated = applyProjectionOutcome(validated, projection);
-    projection = buildSafeFrozenAnswerProjection({
-      result: validated,
-      answerGoal: answerGoal ?? fallbackAnswerGoal(validated),
-      frozenPrimaryClaimIds: validation.acceptedPrimaryAnswerClaimIds,
-      acceptedClaimIds: validation.acceptedClaimIds,
-      reviewedBindingClaimIds: reviewedBindingClaimIds(coverageReview, validation.result.claims, validation.acceptedClaimIds),
-      visiblePromptReview,
-    });
+    };
+    const initial = buildSafeFrozenAnswerProjection({ ...projectionInput, result: validation.result });
+    const validated = applyProjectionOutcome(validation.result, initial);
+    const projection = validated === validation.result ? initial : buildSafeFrozenAnswerProjection({ ...projectionInput, result: validated });
     run.result = validated;
     run.status = validated.status;
     const caseStatus = caseStatusFromDiagnosticResult(validated);
@@ -125,6 +124,13 @@ export class ReviewPresentationService {
       };
     }
 
+    if (caseSession.userPersona === 'operations' && this.operationsReply) {
+      const operationsAnswer = this.config.agent.modelProvider
+        ? await this.operationsReply.prepare({ projection, goal, claims: validated.claims, reviewedIds, redact, signal }) : undefined;
+      if (this.config.agent.modelProvider && !operationsAnswer) this.events.modelReviewFailed(caseSession, '运营答复未通过复核');
+      return { decision: frozenDecision, caseStatus, hasReviewedAnswer, operationsAnswer,
+        reply: operationsAnswer ? operationsAnswerBody(operationsAnswer) : operationsFallback(projection, goal) };
+    }
     if (this.config.agent.modelProvider && !signal?.aborted) {
       try {
         const reply = await this.modelDrivenPresentation(caseSession, projection, signal);

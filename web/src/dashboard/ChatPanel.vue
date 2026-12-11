@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { SessionDto } from '../shared/contracts';
 import RichAnswer from './RichAnswer.vue';
+import OperationsAnswer from './OperationsAnswer.vue';
 import ChatProgressCard from './ChatProgressCard.vue';
 import type { ChatProgressState } from './chat-progress';
 
@@ -79,6 +80,7 @@ function onKeydown(event: KeyboardEvent): void {
       <article v-for="item in session?.messages || []" :key="item.id" class="message" :class="item.role">
         <header><strong v-if="item.role !== 'user'">helper</strong><time v-if="item.createdAt">{{ relativeTime(item.createdAt) }}</time></header>
         <pre v-if="item.role === 'user'">{{ item.body }}</pre>
+        <OperationsAnswer v-else-if="item.operationsAnswer" :answer="item.operationsAnswer" />
         <RichAnswer v-else :text="item.body" />
       </article>
       <ChatProgressCard v-if="progress && ['running', 'interrupted', 'reconnecting'].includes(progress.state)" :progress="progress" @retry="emit('retry')" />

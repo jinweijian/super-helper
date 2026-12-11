@@ -7,6 +7,7 @@ import { caseStatusFromDiagnosticResult } from '../runtime/review-gate.js';
 import type { StoredCase } from '../sessions/case-repository.js';
 import { sanitizeWorkerTrace } from '../observability/worker-trace.js';
 import { findRetryableInterruption } from '../sessions/stale-turn.js';
+import { createConversationRedactor, redactConversationPayload } from '../conversation-privacy.js';
 
 export type {
   ClaudeSettingsInput,
@@ -69,7 +70,8 @@ export interface SerializeSessionOptions {
 
 export function sessionSummary(caseSession: StoredCase, config?: SuperHelperConfig): SessionSummary {
   const lastMessage = caseSession.messages.at(-1);
-  return {
+  const redact = createConversationRedactor(caseSession.messages.filter(({ role }) => role === 'user').map(({ body }) => body));
+  return redactConversationPayload({
     id: caseSession.id,
     claudeSessionId: caseSession.claudeSessionId,
     title: caseSession.title,
@@ -78,14 +80,14 @@ export function sessionSummary(caseSession: StoredCase, config?: SuperHelperConf
     userPersona: caseSession.userPersona,
     messageCount: caseSession.messages.length,
     runCount: caseSession.runs.length,
-    lastMessage: lastMessage?.body ?? '',
+    lastMessage: lastMessage?.operationsAnswer?.customerReply ?? lastMessage?.body ?? '',
     createdAt: caseSession.createdAt,
     updatedAt: caseSession.updatedAt,
     pinnedAt: caseSession.pinnedAt,
     archivedAt: caseSession.archivedAt,
     contextUsage: config ? estimateCaseContextUsage(caseSession, resolveContextWindowTokens(config)) : undefined,
     agentActivity: recentAgentActivity(caseSession),
-  };
+  }, redact);
 }
 
 const ACTIVE_CASE_STATUSES: StoredCase['status'][] = [
@@ -128,7 +130,8 @@ export function serializeSession(
       reason: (interruptedLog?.detail as Record<string, unknown> | undefined)?.reason === 'user_cancelled' ? 'user_cancelled' : 'service_restarted',
     };
   }
-  return session;
+  const redact = createConversationRedactor(caseSession.messages.filter(({ role }) => role === 'user').map(({ body }) => body));
+  return redactConversationPayload(session, redact);
 }
 
 function recentAgentActivity(caseSession: StoredCase): AgentActivityItem[] {

@@ -1,4 +1,5 @@
 import type { StoredCase } from '../sessions/case-repository.js';
+import type { OperationsAnswer } from '../contracts/case.js';
 
 export type RuntimeDecision = 'ask_user' | 'dispatched' | 'final' | 'partial' | 'escalate';
 
@@ -15,6 +16,7 @@ export interface ReviewPresentationResult {
   reply: string;
   decision: RuntimeDecision;
   caseStatus: StoredCase['status'];
+  operationsAnswer?: OperationsAnswer;
 }
 
 export interface AcceptedUserTurn {

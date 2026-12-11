@@ -21,6 +21,8 @@ export type AgentStage =
   | 'visible_prompt_safety'
   | 'case_curator'
   | 'output_review'
+  | 'operations_reply'
+  | 'operations_reply_review'
   | 'presentation';
 
 export type AgentExecutionMode = 'deterministic' | 'model_assisted' | 'presentation_only';

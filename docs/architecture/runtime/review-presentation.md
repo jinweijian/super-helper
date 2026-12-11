@@ -29,8 +29,8 @@
 DiagnosticResult
   -> Result Validator
   -> Review Gate
-  -> Presentation model
-  -> deterministic presentation validation
+  -> Presentation plan or operations wording
+  -> deterministic validation and operations wording review
   -> helper reply or fallback presenter
 ```
 
@@ -47,11 +47,15 @@ DiagnosticResult
 
 ## Presentation 规则
 
-- 只能返回 frozen primary/supporting/action/evidence ID 的排序和封闭 layout。
+- 常规 Presentation 返回 frozen primary/supporting/action/evidence ID 的排序和封闭 layout。
 - primary ID 集合必须等于 runtime 冻结的 primary answer claim IDs。
 - 完整可见回复必须落在 accepted claims/evidence/missingInfo 内。
 - 引用 evidence 必须来自 selected accepted claims。
 - 校验失败时使用本地 fallback presenter。
+
+运营视角先对照已冻结的断言起草客户正文。Runtime 校验明确的产品和版本范围，对带推断依据的段落保留初步判断。独立复核核对全文的必答项、事实范围、确定程度和待办影响。通过后追加 `CaseMessage.operationsAnswer` 并提供复制。SQL 来自已接受断言并按只读范围核验。可归到唯一已选查询的判读与该查询一并复核。涉及 SQL 的回合按实际查询分组显示交付状态，回退也会显示未附查询并保留其余已审核判断。旧会话仍使用 `body`，读取历史时会替换已识别的姓名及联系方式。
+
+只调整表达的回合复用当前会话上一轮已通过复核的客户正文。预检提出目标消息 ID，Runtime 核对来源并在独立上下文确认本轮只调整表达。
 
 ## 失败/降级
 

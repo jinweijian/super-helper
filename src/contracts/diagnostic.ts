@@ -232,6 +232,7 @@ export interface DiagnosticClaim {
   text: string;
   evidenceIds: string[];
   answers: string[];
+  actionSafety?: 'read_only' | 'requires_authorization';
 }
 
 export type DiagnosticClaimRole =

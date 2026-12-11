@@ -13,6 +13,8 @@ may_produce_user_facing_text: true
 
 它只负责表达，不负责新增事实。
 
+运营视角的客户文案另由已登记的运营答复 Agent 起草和独立复核。下面的 ID 排序协议用于常规 Presentation。
+
 ## Input Contract
 
 - runtime 已物化并脱敏的 `SafeFrozenAnswerProjection`

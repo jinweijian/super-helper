@@ -1,3 +1,5 @@
+import type { OperationsAnswer } from '../../../src/contracts/case.js';
+
 export interface MessageDto {
   investigationPreference?: 'auto' | 'fast' | 'deep';
   id: string;
@@ -5,6 +7,7 @@ export interface MessageDto {
   body: string;
   createdAt?: string;
   replyToMessageId?: string;
+  operationsAnswer?: OperationsAnswer;
 }
 
 export interface RetryableTurnDto {

@@ -4,6 +4,7 @@ import type { CaseRepository, StoredCase } from '../sessions/case-repository.js'
 import type { AcceptedUserTurn } from './contracts.js';
 import { CaseRuntimeEventRecorder } from './event-recorder.js';
 import { personaGuide, personaName } from './persona.js';
+import { createConversationRedactor } from '../conversation-privacy.js';
 
 export class SessionLifecycle {
   constructor(
@@ -99,7 +100,7 @@ export class SessionLifecycle {
 }
 
 function titleFromMessage(message: string): string {
-  const compact = message.replace(/\s+/g, ' ').trim();
+  const compact = createConversationRedactor([message])(message).replace(/\s+/g, ' ').trim();
   return compact.length > 30 ? `${compact.slice(0, 30)}...` : compact || '新的诊断';
 }
 

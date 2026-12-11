@@ -9,7 +9,9 @@ import { buildAnswerGoal } from './answer-goal.js';
 import { buildLocalPreflightDecision, summarizePreflightDecision } from './preflight-gate.js';
 import { buildDiagnosticRequest } from './request-builder.js';
 import { reconcileResolvedTurnContext } from './resolved-turn.js';
-import { turnMessages } from '../sessions/turn-context-snapshot.js';
+import { turnMessages, turnUserMessages } from '../sessions/turn-context-snapshot.js';
+import { createConversationRedactor, redactConversationPayload } from '../conversation-privacy.js';
+import { previousOperationsAnswer } from './operations-reply-follow-up.js';
 import { AnswerGoalCompletenessReviewService } from './answer-goal-completeness-review-service.js';
 import { reconcileMustAnswerItems } from './answer-goal-reconciliation.js';
 import { throwIfInvestigationCancelled } from './investigation-cancellation.js';
@@ -64,6 +66,9 @@ export class PreflightService {
     signal?: AbortSignal,
   ): Promise<PreflightDecision | undefined> {
     const workspace = this.config.workspaces.find((item) => item.id === caseSession.workspaceId);
+    const previous = previousOperationsAnswer(caseSession);
+    const rephraseShape = previous ? 'or\n{"action":"rephrase_previous","sourceMessageId":"previousOperationsReply.id","style":"shorter | plainer"}' : '';
+    const redact = createConversationRedactor(turnUserMessages(caseSession).map((item) => item.body));
     const response = await this.model.complete([
       {
         role: 'system',
@@ -78,6 +83,7 @@ Return JSON only. Use this shape:
 {"action":"ask_user","reason":"...","missingInfo":["..."],"question":"..."}
 or
 {"action":"dispatch","reason":"...","missingInfo":[],"mustAnswerItems":["exact substring from resolved question"],"resolvedTurn":{"confirmedFacts":[],"userClaims":[],"hypotheses":[],"unknowns":[]}}
+${rephraseShape}
 
 Workspace-aware Preflight Rules:
 - The current workspace is already selected. Do not ask the user to prove which product, system, project, workspace, documentation, or codebase they mean when a current workspace exists.
@@ -91,7 +97,7 @@ Do not include <think>, markdown, comments, explanations, or text outside the JS
       {
         role: 'user',
         content: JSON.stringify(
-          {
+          redactConversationPayload({
             caseId: caseSession.id,
             workspaceId: caseSession.workspaceId,
             workspace: workspace
@@ -103,9 +109,10 @@ Do not include <think>, markdown, comments, explanations, or text outside the JS
                 }
               : undefined,
             localPreflightReadiness: summarizePreflightDecision(localDecision),
-            messages: turnMessages(caseSession).slice(-8),
+            messages: turnMessages(caseSession).slice(-8).map(({ operationsAnswer, ...message }) => message),
             userMessage,
-          },
+            ...(previous ? { previousOperationsReply: { id: previous.id, text: previous.operationsAnswer.customerReply } } : {}),
+          }, redact),
           null,
           2,
         ),
@@ -114,15 +121,22 @@ Do not include <think>, markdown, comments, explanations, or text outside the JS
     throwIfInvestigationCancelled(signal);
 
     const parsed = parseAgentModelJson<{
-      action?: 'ask_user' | 'dispatch';
+      action?: 'ask_user' | 'dispatch' | 'rephrase_previous';
       reason?: string;
       missingInfo?: string[];
       question?: string;
       mustAnswerItems?: unknown;
       resolvedTurn?: Partial<ResolvedTurnContext>;
+      sourceMessageId?: string;
+      style?: 'shorter' | 'plainer';
     }>(response);
 
     this.events.modelPreflightResult(caseSession, response, parsed);
+
+    if (parsed.action === 'rephrase_previous' && previous && localDecision.action === 'dispatch' &&
+        parsed.sourceMessageId === previous.id && (parsed.style === 'shorter' || parsed.style === 'plainer')) {
+      return { ...localDecision, rephrase: { sourceMessageId: previous.id, style: parsed.style } };
+    }
 
     if (parsed.action === 'ask_user') {
       return {

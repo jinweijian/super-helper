@@ -25,6 +25,7 @@ import { ReviewPresentationService } from './review-presentation.js';
 import { SessionLifecycle } from './session-lifecycle.js';
 import { WorkerDiagnosisService } from './worker-diagnosis.js';
 import type { InvestigationControl } from './investigation-control.js';
+import { OperationsReplyService } from './operations-reply.js';
 
 export interface RuntimeCompositionOptions {
   mcp?: McpEvidenceServiceOptions;
@@ -43,9 +44,10 @@ export function createRuntimeServices(input: {
   const model = options.model ?? createModelClient(getModelProvider(config));
   const spec = (stage: Parameters<typeof resolveAgentConfig>[0]) => resolveAgentConfig(stage).content;
   const events = new CaseRuntimeEventRecorder(store);
+  const operationsReply = new OperationsReplyService(model, spec('operations_reply'), spec('operations_reply_review'));
   const reviewer = new ReviewPresentationService(
     config, model, events, spec('main'), spec('output_review'), spec('presentation'),
-    spec('evidence_coverage'), spec('visible_prompt_safety'),
+    spec('evidence_coverage'), spec('visible_prompt_safety'), operationsReply,
   );
   const sessions = new SessionLifecycle(config, store, events);
   const preflight = new PreflightService(
@@ -94,6 +96,7 @@ export function createRuntimeServices(input: {
     knowledgeTurn,
     workerDiagnosis,
     reviewer,
+    operationsReply,
     caseCuration: new CaseCurationService(config, store, events),
     mcpEvidence: new McpEvidenceService(config, options.mcp),
     caseInvestigation,

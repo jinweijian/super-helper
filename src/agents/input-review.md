@@ -57,3 +57,7 @@ may_produce_user_facing_text: true
 - 不得把未知信息补成事实。
 - 模型只能把本地确认事实降级为主张、假设或未知，不能新增确认事实，也不能改写 runtime 已确定的 `resolvedQuery`。
 - `不清楚`、`不知道` 等回答必须保留为 unknown，同时继续使用此前未解决问题作为统一检索问题。
+
+## 补充回合
+
+预检输入包含 `previousOperationsReply` 时，只在用户仅要求换种说法或缩短上一轮答复时使用 `rephrase_previous`。准确提交上一轮的消息 ID。用户提出新问题、新版本、限定条件、实际现象或执行请求时继续常规预检。

@@ -2787,6 +2787,7 @@ test('agent model runs before Claude dispatch and after Claude returns', async (
 
     const agent = new DiagnosticRuntime(baseConfig(dir), store, worker);
     const response = await agent.handleUserMessage({
+      persona: 'support',
       message: '课程任务保存失败，接口 /course/1/task/2/update 返回 500，账号是管理员。',
     });
 
@@ -3687,6 +3688,8 @@ test('agent registry exposes main and configured sub-agent contracts', () => {
     'output_review',
     'presentation',
     'evidence_coverage',
+    'operations_reply',
+    'operations_reply_review',
     'answer_goal_completeness',
     'visible_prompt_safety',
     'experience_refiner',

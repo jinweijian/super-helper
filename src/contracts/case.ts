@@ -25,4 +25,13 @@ export interface CaseMessage {
   body: string;
   createdAt: string;
   replyToMessageId?: string;
+  operationsAnswer?: OperationsAnswer;
+}
+
+export interface OperationsAnswer {
+  customerReply: string;
+  outcome: 'final' | 'partial' | 'ask_user' | 'escalate';
+  basis: string[];
+  operationsNote?: string;
+  queries?: { sql: string; explanation: string }[];
 }

@@ -700,9 +700,9 @@ for (const scenario of activeUntilFormalReplyScenarios) {
       const agent = new DiagnosticRuntime(config, store, worker, runtimeOptions);
       globalThis.fetch = () => pause.fetch();
 
-      const turn = agent.startUserTurn({ workspaceId: 'current', message: scenario.message });
+      const turn = agent.startUserTurn({ workspaceId: 'current', message: scenario.message, persona: 'support' });
       completion = agent.completeUserTurn(turn.caseSession.id, turn.userMessageId);
-      await pause.reviewStarted;
+      await Promise.race([pause.reviewStarted, completion.then(() => assert.fail('expected the review to be reached before completion'))]);
 
       const snapshot = store.loadCase(turn.caseSession.id);
       assert.ok(['ready_for_diagnosis', 'queued', 'diagnosing'].includes(snapshot.status));

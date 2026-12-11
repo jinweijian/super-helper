@@ -13,6 +13,7 @@ import { completePresentedTurn } from './turn-completion.js';
 import { createRuntimeServices } from './runtime-composition.js';
 import { InvestigationControl } from './investigation-control.js';
 import { InvestigationCancelled, completeCancelledInvestigation } from './investigation-cancellation.js';
+import { rephrasePreviousOperationsAnswer } from './operations-reply-follow-up.js';
 
 export interface AgentResponse extends RuntimeTurnResponse {}
 export interface DiagnosticRuntimeOptions {
@@ -141,7 +142,10 @@ export class DiagnosticRuntime {
         response.decision = 'partial';
         response.caseSession.status = 'partial';
         const helper = response.caseSession.messages.find(message => message.role === 'helper' && message.replyToMessageId === userMessageId);
-        if (helper) helper.body = response.assistantMessage;
+        if (helper) {
+          helper.body = response.assistantMessage;
+          delete helper.operationsAnswer;
+        }
         this.store.saveCase(response.caseSession);
       }
       return response;
@@ -166,9 +170,15 @@ export class DiagnosticRuntime {
       return curationResponse;
     }
 
-    const decision = await this.services.preflight.decide(caseSession, userMessage,
-      this.investigationControl.options(caseSession.id).signal);
-    if (this.investigationControl.options(caseSession.id).signal?.aborted) throw new InvestigationCancelled();
+    const signal = this.investigationControl.options(caseSession.id).signal;
+    const decision = await this.services.preflight.decide(caseSession, userMessage, signal);
+    if (signal?.aborted) throw new InvestigationCancelled();
+    if (decision.action === 'dispatch' && decision.rephrase) {
+      const review = await rephrasePreviousOperationsAnswer({
+        ...decision.rephrase, caseSession, request: userMessage, service: this.services.operationsReply, signal,
+      });
+      if (review) return completePresentedTurn({ store: this.store, events: this.services.events, caseSession, replyToMessageId, review });
+    }
     if (decision.action === 'ask_user') {
       this.services.events.preflightAskUser(caseSession, decision);
       const reply = formatPreflightQuestion(decision.question, decision.missingInfo);

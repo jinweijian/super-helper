@@ -1,6 +1,7 @@
 import type { CaseSession, DiagnosticRequest, HelperAgentConfig } from '../domain.js';
 import { buildDiagnosticRequestFromResolvedTurn } from './request-builder.js';
 import { buildResolvedTurnContext } from './resolved-turn.js';
+import type { RephraseStyle } from './operations-reply.js';
 
 export interface PreflightInput {
   caseSession: CaseSession;
@@ -18,6 +19,7 @@ export type PreflightDecision =
   | {
       action: 'dispatch';
       request: DiagnosticRequest;
+      rephrase?: { sourceMessageId: string; style: RephraseStyle };
     };
 
 export function preflight(input: PreflightInput): PreflightDecision {

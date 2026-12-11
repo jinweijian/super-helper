@@ -9,7 +9,7 @@ import type { RagAnswerabilityResult } from "../rag-answerability-service.js";
 import { decisionFromDiagnosticResult } from "../review-gate.js";
 import { agentIdentities, diagnosticRequestLogDetail, evidenceIdsFromResult, rawOutputSeverity, safeWorkerTrace, type EventRecorderSink } from "./base.js";
 
-export interface ModelPreflightParsed { action?: 'ask_user' | 'dispatch'; reason?: string; missingInfo?: string[]; question?: string; }
+export interface ModelPreflightParsed { action?: 'ask_user' | 'dispatch' | 'rephrase_previous'; reason?: string; missingInfo?: string[]; question?: string; }
 export function createPreflightEvents(sink: EventRecorderSink) {
   return {
   inputReviewStarted(caseSession: StoredCase, message: string): DiagnosticLogEvent {
@@ -67,7 +67,7 @@ export function createPreflightEvents(sink: EventRecorderSink) {
       actor: 'agent',
       phase: 'model_preflight_result',
       label: '输入审核',
-      severity: parsed.action === 'dispatch' ? 'ok' : 'warn',
+      severity: parsed.action === 'ask_user' || !parsed.action ? 'warn' : 'ok',
       summary: 'Agent 模型完成预检判断',
       detail: {
         action: parsed.action,
