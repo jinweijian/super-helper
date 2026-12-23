@@ -257,3 +257,103 @@ test('旧记录中的敏感值不会从摘要、消息正文或诊断材料返�
   assert.doesNotMatch(JSON.stringify([sessionSummary(raw), serializeSession(raw)]), /虚构乙|13900000492/);
   assert.equal(JSON.stringify(raw), original);
 });
+
+test('追问完整排查步骤时，回退不会沿用旧主答的已交付说法', async (t) => {
+  const { ask } = fixture(t, {
+    claims: [claim('primary', 'primary_answer', '已附上完整 SQL，可以直接发给客户。', { type: 'fact' })],
+    draft: () => { throw new Error('model_timeout'); },
+  });
+  const response = await ask('把刚才的完整排查步骤发给我');
+  assert.equal(response.caseSession.messages.at(-1).operationsAnswer, undefined);
+  assert.doesNotMatch(response.assistantMessage, /已附上完整 SQL|已附上完整查询/);
+  assert.match(response.assistantMessage, /本轮未附可执行 SQL/);
+});
+
+test('unavailable 答复的折叠依据不宣称查询可以执行', async (t) => {
+  const setup = fixture(t, {
+    claims: [
+      claim('fact', 'primary_answer', '学员管理按账号昵称检索。', { type: 'fact' }),
+      claim('delivery', 'supporting_context', '已直接把名单写进 SQL，以下 SQL 可以交给客户。', { type: 'fact' }),
+    ],
+    draft: () => ({
+      customer: [{ text: '学员管理按账号昵称检索。', sources: ['fact'] }],
+      sqlDelivery: 'unavailable',
+    }),
+  });
+  const response = await setup.ask('请用这份名单给我排查 SQL');
+  const answer = response.caseSession.messages.at(-1).operationsAnswer;
+  assert.equal(answer?.operationsNote, '本轮未附可执行 SQL。');
+  assert.equal(answer?.basis?.length, 1);
+  assert.doesNotMatch(answer?.basis?.join(' ') ?? '', /SQL|名单/);
+});
+
+test('前文出现版本名不能为后段无关判断放行扩大适用范围', async (t) => {
+  const setup = fixture(t, {
+    claims: [
+      claim('login', 'primary_answer', 'PHP 版的登录统计在管理后台。', { type: 'fact' }),
+      claim('scope', 'primary_answer', '当前 PHP 版代码中，班级添加课程未发现固定上限。'),
+    ],
+    draft: () => ({ customer: [
+      { text: 'PHP 版的登录统计在管理后台。', sources: ['login'] },
+      { text: '所有版本的班级都没有固定课程数上限。', sources: ['scope'] },
+    ] }),
+  });
+  const response = await setup.ask('登录统计在哪里，班级能加多少门课？');
+  assert.equal(response.caseSession.messages.at(-1).operationsAnswer, undefined);
+  assert.doesNotMatch(response.assistantMessage, /所有版本/);
+});
+
+test('只交付部分查询时拒绝已附两组的草稿，明确缺项后才能进入复制正文', async (t) => {
+  const setup = fixture(t, {
+    claims: [
+      claim('primary', 'primary_answer', '先查账号，再查登录记录。', { type: 'fact' }),
+      claim('accounts', 'next_action', "查账号。\nSELECT id FROM user WHERE nickname = '[昵称]';", { actionSafety: 'read_only' }),
+      claim('logins', 'next_action', "查登录记录。\nSELECT id FROM login_log WHERE user_id = [用户ID];", { actionSafety: 'read_only' }),
+    ],
+    draft: () => ({
+      customer: [{ text: '已附上两组完整的 SQL，先查账号，再查登录记录。', sources: ['primary'] }],
+      queries: [{ id: 'accounts', explanation: '查账号。' }],
+      sqlDelivery: 'attached',
+    }),
+    audit: () => ({ accepted: true, reviewedIds: ['customer:1', 'query:accounts'], sqlDelivery: 'attached' }),
+  });
+  const response = await setup.ask('请把账号和登录记录两组完整的 SQL 都发我');
+  const answer = response.caseSession.messages.at(-1).operationsAnswer;
+  assert.equal(answer, undefined);
+  assert.doesNotMatch(response.assistantMessage, /已附上两组完整/);
+  assert.match(response.assistantMessage, /本轮未附可执行 SQL/);
+});
+
+test('部分交付且未附查询时，会话保持部分结果，不进入已有结论', async (t) => {
+  const setup = fixture(t, {
+    claims: [
+      claim('primary', 'primary_answer', '先查账号，再查登录记录。', { type: 'fact' }),
+      claim('accounts', 'next_action', "查账号。\nSELECT id FROM user WHERE nickname = '[昵称]';", { actionSafety: 'read_only' }),
+      claim('logins', 'next_action', "查登录记录。\nSELECT id FROM login_log WHERE user_id = [用户ID];", { actionSafety: 'read_only' }),
+    ],
+    draft: () => ({
+      customer: [{ text: '先查账号，再查登录记录。', sources: ['primary'] }],
+      sqlDelivery: 'not_requested',
+    }),
+  });
+  const response = await setup.ask('请把账号和登录记录两组完整的 SQL 都发我');
+  assert.equal(response.caseSession.messages.at(-1).operationsAnswer, undefined);
+  assert.equal(response.caseSession.status, 'partial');
+});
+
+test('独立复核能看到实际查询，客户正文和查询分别复核', async (t) => {
+  const setup = fixture(t, {
+    claims: [
+      claim('primary', 'primary_answer', '先核对账号是否存在。', { type: 'fact' }),
+      claim('lookup', 'next_action', "核对账号。\nSELECT id FROM user WHERE nickname = '[昵称]';", { actionSafety: 'read_only' }),
+    ],
+    draft: () => ({
+      customer: [{ text: '先核对账号是否存在。', sources: ['primary'] }],
+      queries: [{ id: 'lookup', explanation: '核对账号。' }],
+      sqlDelivery: 'attached',
+    }),
+  });
+  await setup.ask('请给可执行的查询 SQL');
+  const review = setup.calls.find(({ blocks }) => blocks);
+  assert.match(review.queries[0].sql, /SELECT id FROM user WHERE nickname/);
+});

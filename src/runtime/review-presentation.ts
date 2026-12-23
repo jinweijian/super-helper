@@ -2,7 +2,6 @@ import type { SuperHelperConfig } from '../config.js';
 import type { AnswerGoal, DiagnosticClaim, DiagnosticResult, DiagnosticRun, Evidence } from '../domain.js';
 import type { AgentModelClient } from '../providers/model/adapter.js';
 import type { StoredCase } from '../sessions/case-repository.js';
-import { parseAgentModelJson } from './agent-model-review.js';
 import type { ReviewPresentationResult } from './contracts.js';
 import { CaseRuntimeEventRecorder } from './event-recorder.js';
 import {
@@ -24,9 +23,7 @@ import {
   collectVisiblePromptCandidates,
   renderSafeFrozenAnswer,
   type SafeFrozenAnswerProjection,
-  type SafePresentationPlan,
   type VisiblePromptReview,
-  validateSafePresentationPlan,
 } from './safe-answer-projection.js';
 import { VisiblePromptSafetyService } from './visible-prompt-safety.js';
 import type { CoverageEvidenceEnvelope } from './coverage-evidence-provenance.js';
@@ -36,7 +33,9 @@ import { throwIfInvestigationCancelled } from './investigation-cancellation.js';
 import { reviewedBindingClaimIds } from './reviewed-binding-claims.js';
 import { createConversationRedactor } from '../conversation-privacy.js';
 import { turnUserMessages } from '../sessions/turn-context-snapshot.js';
-import { operationsAnswerBody, operationsFallback, type OperationsReplyService } from './operations-reply.js';
+import type { OperationsReplyService } from './operations-reply.js';
+import { prepareOperationsPresentation } from './operations-reply-presentation.js';
+import { presentWithModel } from './model-driven-presentation.js';
 
 export class ReviewPresentationService {
   constructor(
@@ -125,15 +124,34 @@ export class ReviewPresentationService {
     }
 
     if (caseSession.userPersona === 'operations' && this.operationsReply) {
-      const operationsAnswer = this.config.agent.modelProvider
-        ? await this.operationsReply.prepare({ projection, goal, claims: validated.claims, reviewedIds, redact, signal }) : undefined;
-      if (this.config.agent.modelProvider && !operationsAnswer) this.events.modelReviewFailed(caseSession, '运营答复未通过复核');
-      return { decision: frozenDecision, caseStatus, hasReviewedAnswer, operationsAnswer,
-        reply: operationsAnswer ? operationsAnswerBody(operationsAnswer) : operationsFallback(projection, goal) };
+      return prepareOperationsPresentation({
+        operationsReply: this.operationsReply,
+        modelEnabled: Boolean(this.config.agent.modelProvider),
+        events: this.events,
+        caseSession,
+        projection,
+        goal,
+        claims: validated.claims,
+        reviewedIds,
+        redact,
+        signal,
+        frozenDecision,
+        caseStatus,
+        hasReviewedAnswer,
+      });
     }
     if (this.config.agent.modelProvider && !signal?.aborted) {
       try {
-        const reply = await this.modelDrivenPresentation(caseSession, projection, signal);
+        const reply = await presentWithModel({
+          model: this.model,
+          events: this.events,
+          caseSession,
+          projection,
+          mainAgentSpec: this.mainAgentSpec,
+          outputReviewAgentSpec: this.outputReviewAgentSpec,
+          presentationAgentSpec: this.presentationAgentSpec,
+          signal,
+        });
         if (reply) {
           return {
             reply,
@@ -197,57 +215,6 @@ export class ReviewPresentationService {
     }
   }
 
-  private async modelDrivenPresentation(
-    caseSession: StoredCase,
-    projection: SafeFrozenAnswerProjection,
-    signal?: AbortSignal,
-  ): Promise<string | undefined> {
-    throwIfInvestigationCancelled(signal);
-    const response = await this.model.complete([
-      {
-        role: 'system',
-        content: `${this.mainAgentSpec}
-
-${this.outputReviewAgentSpec}
-
-${this.presentationAgentSpec}
-
-你只负责选择已通过确定性审核的 claim/evidence ID 并规划展示顺序，runtime 会确定性渲染用户可见回复。你不得返回自由回复文本（reply 字段）或新增事实。
-当前用户视角：${caseSession.userPersona}。
-
-只返回 JSON：
-{"claimIds":["claim_1"],"evidenceIds":["ev_1"],"directAnswerClaimIds":["claim_1"],"actionClaimIds":["action_1"]}
-
-约束：
-- 只能排序 projection 中的 safe IDs，不得返回 answerTarget、自由文本或新事实。
-- directAnswerClaimIds 必须等于 projection.primary IDs。
-- actionClaimIds 必须等于 projection.actions IDs。
-- claimIds 必须包含全部 required claim IDs；evidenceIds 必须包含全部 required evidence IDs。
-- 不得通过中文问法列表、问题类型枚举或过程目标选择主答。
-- 不要把“系统 bug / 设计使然 / 配置或使用问题 / 目前不能确认”这类归类放在结论第一句，除非它本身就是 frozen primary answer。
-- 非开发视角不得暴露 src/、knowledge/_sources、caseId/runId、worker command、raw stdout/stderr、内部 prompt、Evidence Judge 分数或路由分数。
-- 确定性 Review Gate 已冻结结论状态，Presentation 无权修改 outcome/status/recommendedNextAction。`,
-      },
-      {
-        role: 'user',
-        content: JSON.stringify({ projection }),
-      },
-    ], { json: true, ...(signal ? { signal } : {}) });
-    throwIfInvestigationCancelled(signal);
-    const parsed = parseAgentModelJson<SafePresentationPlan>(response);
-    const planValidation = validateSafePresentationPlan(parsed, projection);
-    this.events.modelReviewResult(caseSession, {
-      accepted: planValidation.accepted,
-      claimIds: safeStringArray(parsed.claimIds),
-      evidenceIds: safeStringArray(parsed.evidenceIds),
-      directAnswerClaimIds: safeStringArray(parsed.directAnswerClaimIds),
-    });
-    return renderSafeFrozenAnswer({
-      projection,
-      persona: caseSession.userPersona,
-      plan: parsed,
-    });
-  }
 }
 
 function upstreamGlobalBlockers(run: DiagnosticRun): ReviewGlobalBlocker[] {

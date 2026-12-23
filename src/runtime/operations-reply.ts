@@ -5,7 +5,8 @@ import { redactInternalPaths, redactSecretText } from '../redaction.js';
 import { parseAgentModelJson } from './agent-model-review.js';
 import { throwIfInvestigationCancelled } from './investigation-cancellation.js';
 import { collectReviewedQueries } from './operations-read-only-queries.js';
-import { isAcceptedOperationsReview, mentionsSql, validateOperationsDraft, type OperationsReplyContext, type OperationsSource } from './operations-reply-draft.js';
+import { isAcceptedOperationsReview, validateOperationsDraft, type OperationsReplyContext, type OperationsSource } from './operations-reply-draft.js';
+import { assertsSqlDelivery, mentionsSql, requestsCompleteDelivery, withoutSqlDeliveryClaims } from './operations-sql-delivery.js';
 import { renderSafeFrozenAnswer, type SafeFrozenAnswerProjection } from './safe-answer-projection.js';
 
 export type RephraseStyle = 'shorter' | 'plainer';
@@ -49,6 +50,9 @@ export class OperationsReplyService {
       outcome: projection.outcome,
       sources,
       queries,
+      requiredQueryIds: [goal.resolvedQuestion, ...goal.mustAnswerItems].some(requestsCompleteDelivery)
+        ? queries.map(({ id }) => id)
+        : undefined,
     };
     const verified = await this.generateAndReview(context, redact, input.signal);
     if (!verified) return;
@@ -59,11 +63,15 @@ export class OperationsReplyService {
     ].filter(Boolean).join('\n\n');
     const deliveredQueries = verified.blocks.flatMap(({ area, text, sql }) => area === 'query' && sql ? [{ sql, explanation: text }] : []);
     const displayedSources = new Set(reply.flatMap(({ sources }) => sources));
+    const deliveryIncomplete = verified.sqlDelivery === 'unavailable';
+    const visibleBasis = sources
+      .filter(({ id, kind }) => displayedSources.has(id) && (kind === 'primary' || kind === 'context'))
+      .map(({ text }) => withoutSqlDeliveryClaims(text))
+      .filter(Boolean);
     return {
       customerReply: reply.map(({ text }) => text).join('\n\n'),
-      outcome: projection.outcome,
-      basis: sources.filter(({ id, kind }) => displayedSources.has(id) && (kind === 'primary' || kind === 'context'))
-        .map(({ text }) => text),
+      outcome: deliveryIncomplete ? 'partial' : projection.outcome,
+      basis: visibleBasis,
       ...(note ? { operationsNote: note } : {}),
       ...(deliveredQueries.length ? { queries: deliveredQueries } : {}),
     };
@@ -96,7 +104,7 @@ export class OperationsReplyService {
     signal?: AbortSignal,
   ) {
     const options = { json: true, signal };
-    const modelContext = { ...context, queries: context.queries.map(({ id, context: purpose }) => ({ id, context: purpose })) };
+    const modelContext = { ...context, queries: context.queries.map(({ id, sql, context: purpose }) => ({ id, sql, context: purpose })) };
     try {
       throwIfInvestigationCancelled(signal);
       const raw = await this.model.complete([
@@ -130,13 +138,17 @@ export function operationsAnswerBody(answer: OperationsAnswer): string {
 export function operationsFallback(projection: SafeFrozenAnswerProjection, goal: AnswerGoal): string {
   const hasSqlContext = [goal.resolvedQuestion, ...goal.mustAnswerItems, ...projection.actions.map(({ text }) => text)]
     .some(mentionsSql);
-  if (!hasSqlContext) return renderOperationsJudgment(projection);
+  const hasDeliveryClaim = [...projection.primary, ...projection.supporting].some(({ text }) => assertsSqlDelivery(text));
+  if (!hasSqlContext && !hasDeliveryClaim) return renderOperationsJudgment(projection);
 
   const independentOfQuery = ({ text }: { text: string }) => !mentionsSql(text);
+  const cleaned = (segments: SafeFrozenAnswerProjection['primary']) => segments
+    .map((segment) => ({ ...segment, text: withoutSqlDeliveryClaims(segment.text) }))
+    .filter(({ text }) => text.length > 0);
   const available = {
     ...projection,
-    primary: projection.primary.filter(independentOfQuery),
-    supporting: projection.supporting.filter(independentOfQuery),
+    primary: cleaned(projection.primary),
+    supporting: cleaned(projection.supporting),
     prompts: projection.prompts.filter(independentOfQuery),
   };
   if (!available.primary.length && !available.supporting.length && !available.prompts.length) return SQL_NOT_ATTACHED;

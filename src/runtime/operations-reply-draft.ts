@@ -1,5 +1,6 @@
 import type { FrozenAnswerOutcome } from './safe-answer-projection.js';
 import type { ReviewedQuery } from './operations-read-only-queries.js';
+import { assertsSqlDelivery, mentionsSql } from './operations-sql-delivery.js';
 
 export interface OperationsSource {
   id: string;
@@ -15,6 +16,7 @@ export interface OperationsReplyContext {
   outcome: FrozenAnswerOutcome;
   sources: OperationsSource[];
   queries: ReviewedQuery[];
+  requiredQueryIds?: string[];
   rewrite?: { request: string; style: 'shorter' | 'plainer'; hasAttachedQueries: boolean };
 }
 
@@ -33,13 +35,7 @@ export interface OperationsDraft {
   sqlDelivery: SqlDelivery;
 }
 
-const SQL_REFERENCE = /\b(?:SQL|SELECT|SHOW)\b|(?:查询|排查)(?:语句|脚本)|(?:只读|可执行)查询/iu;
-const DELIVERED_QUERY = /(?:以下|下列|如下|已(?:经)?[^。！？\n]{0,60}(?:写进|提供|给出|准备好|生成|附上|交付))[^。！？\n]{0,40}(?:\bSQL\b|查询语句)|(?:\bSQL\b|查询语句)\s*(?:已经|已)(?:写好|附上|提供|准备好|生成|排好)/iu;
 const CONFIRMED_INFERENCE = /(?:正是|可以确定|一定(?:是|能|会)|必然(?:是|能|会)|肯定(?:是|能|会))/u;
-
-export function mentionsSql(text: string): boolean {
-  return SQL_REFERENCE.test(text);
-}
 
 export function validateOperationsDraft(
   value: unknown,
@@ -57,6 +53,8 @@ export function validateOperationsDraft(
   if (declared !== 'not_requested' && declared !== 'unavailable' && declared !== 'attached') return;
   if ((declared === 'attached') !== (queries.size > 0)) return;
   if (context.rewrite && declared !== 'not_requested') return;
+  const requiredQueryIds = context.requiredQueryIds ?? [];
+  if (requiredQueryIds.length && [...requiredQueryIds].some((id) => !queries.has(id))) return;
   const sqlDelivery = sqlMentioned && declared === 'not_requested' ? 'unavailable' : declared;
 
   const sources = new Map(context.sources.map((item) => [item.id, item]));
@@ -76,7 +74,7 @@ export function validateOperationsDraft(
       continue;
     }
     if (context.outcome === 'final' && !blocks.length && !block.sources.some((id) => sources.get(id)?.kind === 'primary')) return;
-    if (!context.rewrite && !preserveCustomerBounds(block, blocks, sources)) return;
+    if (!context.rewrite && !preserveCustomerBounds(block, sources)) return;
     blocks.push(block);
   }
   if (!blocks.length) return;
@@ -101,7 +99,8 @@ export function validateOperationsDraft(
     blocks.push(note);
   }
 
-  if (sqlDelivery !== 'attached' && !context.rewrite?.hasAttachedQueries && blocks.some(({ text }) => DELIVERED_QUERY.test(text))) return;
+  if (sqlDelivery !== 'attached' && !context.rewrite?.hasAttachedQueries && blocks.some(({ area, text }) => area === 'customer' && assertsSqlDelivery(text))) return;
+  if (requiredQueryIds.length && sqlDelivery !== 'attached') return;
   return { blocks: [...blocks, ...queries.values()], sqlDelivery };
 }
 
@@ -125,16 +124,18 @@ export function isAcceptedOperationsReview(value: unknown, draft: OperationsDraf
   const verdict = record(value);
   if (verdict?.accepted !== true || !Array.isArray(verdict.reviewedIds)) return false;
   if ((draft.sqlDelivery !== 'not_requested' || mentionsSql(context.question)) && verdict.sqlDelivery !== draft.sqlDelivery) return false;
+  const deliveredQueryIds = draft.blocks.filter(({ area }) => area === 'query').flatMap(({ sources }) => sources);
+  if ((context.requiredQueryIds ?? []).some((id) => !deliveredQueryIds.includes(id))) return false;
   const blocks = draft.blocks;
   if (blocks.some(({ area }) => area === 'note') && verdict.noteEffect !== 'observation_only') return false;
   const reviewedIds = new Set(verdict.reviewedIds);
   return verdict.reviewedIds.length === blocks.length && blocks.every(({ id }) => reviewedIds.has(id));
 }
 
-function preserveCustomerBounds(block: OperationsBlock, before: OperationsBlock[], sources: Map<string, OperationsSource>): boolean {
+function preserveCustomerBounds(block: OperationsBlock, sources: Map<string, OperationsSource>): boolean {
   const cited = block.sources.map((id) => sources.get(id)!);
   const primary = cited.filter(({ kind }) => kind === 'primary');
-  if (!coversScope([...before.map(({ text }) => text), block.text].join('\n'), primary)) return false;
+  if (!coversScope(block.text, primary)) return false;
   if (!cited.some(({ certainty }) => certainty === 'inference')) return true;
   if (CONFIRMED_INFERENCE.test(block.text)) return false;
   if (!/^初步判断[：:]/u.test(block.text)) block.text = '初步判断：' + block.text;
