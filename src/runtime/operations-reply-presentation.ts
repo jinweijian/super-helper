@@ -26,8 +26,9 @@ export async function prepareOperationsPresentation(input: {
     ? await operationsReply?.prepare({ projection, goal, claims, reviewedIds, redact, signal })
     : undefined;
   if (modelEnabled && !operationsAnswer) events.modelReviewFailed(caseSession, '运营答复未通过复核');
+  const requiresQueries = [goal.resolvedQuestion, ...goal.mustAnswerItems].some(requestsCompleteDelivery);
   const deliveryIncomplete = (operationsAnswer?.outcome === 'partial' && frozenDecision === 'final')
-    || (!operationsAnswer && [goal.resolvedQuestion, ...goal.mustAnswerItems].some(requestsCompleteDelivery));
+    || (!operationsAnswer && requiresQueries);
   return {
     decision: deliveryIncomplete ? 'partial' : frozenDecision,
     caseStatus: deliveryIncomplete ? 'partial' : caseStatus,

@@ -357,3 +357,28 @@ test('独立复核能看到实际查询，客户正文和查询分别复核', as
   const review = setup.calls.find(({ blocks }) => blocks);
   assert.match(review.queries[0].sql, /SELECT id FROM user WHERE nickname/);
 });
+
+test('概念性 SQL 问题没有附件时仍可形成结论', async (t) => {
+  const { ask } = fixture(t, {
+    claims: [claim('primary', 'primary_answer', '这条报错表示字段名拼写不匹配。', { type: 'fact' })],
+    draft: () => ({
+      customer: [{ text: '这条报错表示字段名拼写不匹配。', sources: ['primary'] }],
+      sqlDelivery: 'not_requested',
+    }),
+  });
+  const response = await ask('这条 SQL 报错是什么意思');
+  const answer = response.caseSession.messages.at(-1).operationsAnswer;
+  assert.equal(answer?.outcome, 'final');
+  assert.equal(response.caseSession.status, 'concluded');
+  assert.match(answer?.operationsNote ?? '', /本轮未附可执行 SQL/);
+});
+
+test('回退路径只在用户索要完整查询时保持部分结果', async (t) => {
+  const setup = fixture(t, {
+    claims: [claim('primary', 'primary_answer', '这条报错表示字段名拼写不匹配。', { type: 'fact' })],
+    draft: () => { throw new Error('model_timeout'); },
+  });
+  const response = await setup.ask('这条 SQL 报错是什么意思');
+  assert.equal(response.caseSession.status, 'concluded');
+  assert.doesNotMatch(response.assistantMessage, /已附上完整 SQL/);
+});

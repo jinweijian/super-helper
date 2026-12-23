@@ -63,7 +63,7 @@ export class OperationsReplyService {
     ].filter(Boolean).join('\n\n');
     const deliveredQueries = verified.blocks.flatMap(({ area, text, sql }) => area === 'query' && sql ? [{ sql, explanation: text }] : []);
     const displayedSources = new Set(reply.flatMap(({ sources }) => sources));
-    const deliveryIncomplete = verified.sqlDelivery === 'unavailable';
+    const deliveryIncomplete = verified.sqlDelivery === 'unavailable' && Boolean(context.requiredQueryIds?.length);
     const visibleBasis = sources
       .filter(({ id, kind }) => displayedSources.has(id) && (kind === 'primary' || kind === 'context'))
       .map(({ text }) => withoutSqlDeliveryClaims(text))
